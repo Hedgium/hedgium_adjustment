@@ -41,12 +41,12 @@ class TestLocalDerivativeExchangesOpen:
 
     def test_at_nfo_close_still_all(self):
         assert (
-            _local_derivative_exchanges_open(_ist(15, 45)) == ALL_DERIVATIVE_EXCHANGES
+            _local_derivative_exchanges_open(_ist(15, 40)) == ALL_DERIVATIVE_EXCHANGES
         )
 
     def test_after_nfo_mcx_only(self):
         assert (
-            _local_derivative_exchanges_open(_ist(15, 46)) == COMMODITY_SESSION_EXCHANGES
+            _local_derivative_exchanges_open(_ist(15, 41)) == COMMODITY_SESSION_EXCHANGES
         )
 
     def test_weekend_empty(self):
@@ -62,9 +62,9 @@ class TestLocalNextBoundary:
         b = _local_next_session_boundary(_ist(9, 5))
         assert (b.hour, b.minute) == (9, 15)
 
-    def test_before_nfo_close(self):
+    def test_at_nfo_close(self):
         b = _local_next_session_boundary(_ist(15, 40))
-        assert (b.hour, b.minute) == (15, 46)
+        assert (b.hour, b.minute) == (15, 41)
 
 
 class TestCachedSession:

@@ -770,7 +770,7 @@ def run(*, flush: bool = False, run_adjustments: bool = True) -> None:
                     should_restart = True
                     break
 
-                # Force token reload at session boundaries (9:00 / 9:15 / 15:45 / …).
+                # Force token reload at session boundaries (9:00 / 9:15 / 15:41 / …).
                 now_ist = datetime.now(IST)
                 if next_boundary is not None and now_ist >= next_boundary:
                     logger.info(
