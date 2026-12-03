@@ -4,8 +4,8 @@ IST derivative session helpers for the stream worker.
 Prefers ``GET /internal/stream/session`` from the backend (holidays + evening-only).
 Falls back to local Mon–Fri clock rules when the API is unreachable.
 
-NFO/BFO: 9:15 AM–3:45 PM IST.
-MCX/NCO: 9:00 AM–11:30 PM IST (17:30 start on evening-only days — backend only).
+NFO/BFO: 9:15 AM–3:40 PM IST.
+MCX/NCO: 9:00 AM–11:50 PM IST (17:30 start on evening-only days — backend only).
 """
 
 from __future__ import annotations
@@ -18,9 +18,9 @@ from zoneinfo import ZoneInfo
 IST = ZoneInfo("Asia/Kolkata")
 
 NFO_BFO_SESSION_START = dt_time(9, 15)
-NFO_BFO_SESSION_END = dt_time(15, 45)
+NFO_BFO_SESSION_END = dt_time(15, 40)
 MCX_SESSION_START = dt_time(9, 0)
-MCX_SESSION_END = dt_time(23, 30)
+MCX_SESSION_END = dt_time(23, 50)
 MCX_EVENING_SESSION_START = dt_time(17, 30)
 
 ALL_DERIVATIVE_EXCHANGES = frozenset({"NFO", "BFO", "MCX", "NCO"})
@@ -32,9 +32,9 @@ _SESSION_BOUNDARY_TIMES: tuple[dt_time, ...] = (
     dt_time(0, 0),
     MCX_SESSION_START,
     NFO_BFO_SESSION_START,
-    dt_time(15, 46),
+    dt_time(15, 41),
     MCX_EVENING_SESSION_START,
-    dt_time(23, 31),
+    dt_time(23, 51),
 )
 
 logger = logging.getLogger(__name__)
