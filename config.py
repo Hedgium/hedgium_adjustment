@@ -44,10 +44,10 @@ BACKEND_API_URL: str = _env("BACKEND_API_URL", "http://localhost:8000/api")
 SERVICE_TOKEN: str = _env("INTERNAL_SERVICE_TOKEN", "")
 
 # HTTP timeout for backend API calls (seconds).
-BACKEND_HTTP_TIMEOUT: float = _env_float("WORKER_BACKEND_HTTP_TIMEOUT", 15.0)
+BACKEND_HTTP_TIMEOUT: float = _env_float("WORKER_BACKEND_HTTP_TIMEOUT", 60.0)
 
 # Retry: max attempts + base delay (exponential backoff) for transient errors.
-BACKEND_RETRY_ATTEMPTS: int = _env_int("WORKER_BACKEND_RETRY_ATTEMPTS", 3)
+BACKEND_RETRY_ATTEMPTS: int = _env_int("WORKER_BACKEND_RETRY_ATTEMPTS", 2)
 BACKEND_RETRY_BASE_DELAY_S: float = _env_float("WORKER_BACKEND_RETRY_BASE_DELAY_S", 1.0)
 
 # ── Redis ─────────────────────────────────────────────────────────────────────
