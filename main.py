@@ -51,6 +51,7 @@ logger = logging.getLogger("hedgium_stream_worker")
 import redis as _redis
 
 from client import backend_api
+from client.cached_reads import fetch_option_chains
 from stream.redis_writer import (
     clear_stream_keys,
     write_ltps,
@@ -233,24 +234,18 @@ def _load_option_chains(
     Tries ``mode=auto`` first (positions-filtered).  If that returns zero rows
     (e.g. no open positions yet), falls back to ``mode=full`` so the store is
     always seeded and Greeks can be computed for the entire subscribed universe.
+
+    A matching option-chain fingerprint skips the heavy read and keeps the store.
     """
     try:
-        resp = backend_api.get_option_chains(
-            underlying_symbols or None,
-            mode="auto",
+        resp = fetch_option_chains(
+            store_size=option_chain_store.size(),
+            underlying_symbols=underlying_symbols,
             include_tradingsymbols=include_tradingsymbols,
         )
+        if resp is None:
+            return
         chains = resp.get("option_chains") or []
-        if not chains:
-            logger.info(
-                "worker: option-chains auto mode returned 0 rows — falling back to mode=full"
-            )
-            resp = backend_api.get_option_chains(
-                underlying_symbols or None,
-                mode="full",
-                include_tradingsymbols=include_tradingsymbols,
-            )
-            chains = resp.get("option_chains") or []
         option_chain_store.load(
             chains,
             dividend_by_underlying=resp.get("dividend_by_underlying") or {},
@@ -492,13 +487,9 @@ def run(*, flush: bool = False, run_adjustments: bool = True) -> None:
                     # Sync profile IDs from latest builder list so positions are
                     # fetched directly from the broker (not the stale DB table).
                     try:
-                        builders_resp = backend_api.get_adjustment_builders()
-                        profile_ids = list(dict.fromkeys(
-                            b["master_profile_id"]
-                            for b in (builders_resp.get("builders") or [])
-                            if b.get("master_profile_id")
-                        ))
-                        if profile_ids:
+                        fp = backend_api.get_adjustment_builders_fingerprint()
+                        profile_ids = list(fp.get("profile_ids") or [])
+                        if not fp.get("_status") and profile_ids:
                             positions_manager.set_profile_ids(profile_ids)
                     except Exception:
                         logger.debug("worker: could not refresh profile IDs for positions")

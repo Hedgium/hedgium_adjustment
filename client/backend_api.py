@@ -180,6 +180,20 @@ def post_atm_sync(underlying_symbols: list[str] | None = None) -> dict:
     return _request("POST", "stream/atm-sync", json=body)
 
 
+def get_option_chains_fingerprint(
+    underlying_symbols: list[str] | None = None,
+    mode: str = "auto",
+    include_tradingsymbols: list[str] | None = None,
+) -> dict:
+    """Cheap hash of the option-chain window. Same params as ``get_option_chains``."""
+    params: dict = {"mode": mode}
+    if underlying_symbols:
+        params["underlying_symbols"] = ",".join(underlying_symbols)
+    if include_tradingsymbols:
+        params["include_tradingsymbols"] = ",".join(include_tradingsymbols)
+    return _request("GET", "option-chains/fingerprint", params=params)
+
+
 def get_option_chains(
     underlying_symbols: list[str] | None = None,
     mode: str = "auto",
@@ -291,6 +305,16 @@ def get_live_positions() -> dict:
         }
     """
     return _request("GET", "positions/live")
+
+
+def get_adjustment_builders_fingerprint() -> dict:
+    """Cheap hash of active builder config, plus master profile ids.
+
+    Returns::
+
+        {"fingerprint": str, "count": int, "profile_ids": [int, ...]}
+    """
+    return _request("GET", "adjustments/builders/fingerprint")
 
 
 def get_adjustment_builders() -> dict:
