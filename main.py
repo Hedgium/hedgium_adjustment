@@ -54,6 +54,7 @@ from client import backend_api
 from client.cached_reads import fetch_option_chains
 from stream.redis_writer import (
     clear_stream_keys,
+    publish_header_ticks,
     write_ltps,
     write_meta,
     write_symbol_index,
@@ -196,23 +197,23 @@ def _idle_until_session(*, reason: str) -> None:
     time.sleep(delay)
 
 
+def _with_index_tokens(tokens) -> list[int]:
+    """Always include NIFTY, SENSEX, and BANKNIFTY on the websocket set."""
+    return sorted(set(int(t) for t in tokens) | set(cfg.INDEX_BENCHMARK_TOKENS))
+
+
 def _wait_for_tokens(credentials: dict):
     """
-    Block until at least one instrument token is available.
+    Block until the backend token config can be read.
 
-    Empty sets (holiday / commodity-only with no MCX strategies) idle until
-    the next session boundary instead of error-looping.
+    Index benchmarks are always subscribed, so a holiday or a session with no
+    builder legs still streams. A backend error still retries.
     """
     while True:
         try:
             _adopt_fresh_credentials(credentials)
             token_set = collect_stream_tokens(credentials)
-            tokens = sorted(set(token_set.option_tokens + token_set.equity_tokens))
-            if not tokens:
-                _idle_until_session(
-                    reason="no tokens for open exchanges / active builders",
-                )
-                continue
+            tokens = _with_index_tokens(token_set.option_tokens + token_set.equity_tokens)
             return token_set, tokens
         except BrokerTokenUnavailable:
             raise
@@ -369,6 +370,8 @@ def run(*, flush: bool = False, run_adjustments: bool = True) -> None:
         # Current subscribed token set (mutable list shared with positions thread)
         current_tokens: list[int] = list(all_tokens)
         current_tokens_lock = threading.Lock()
+        header_tokens = set(cfg.INDEX_BENCHMARK_TOKENS) | set(token_set.equity_tokens)
+        header_tokens_lock = threading.Lock()
 
         def _ensure_futures_subscribed() -> None:
             """Subscribe any newly resolved FUT underliers after chain reloads."""
@@ -543,6 +546,8 @@ def run(*, flush: bool = False, run_adjustments: bool = True) -> None:
                     # equity tokens (instrument type heuristic: token < 5_000_000)
                     new_equity = [t for t in add_tokens if t < 5_000_000]
                     if new_equity:
+                        with header_tokens_lock:
+                            header_tokens.update(new_equity)
                         from stream.token_fetcher import fetch_ltps_from_kite
                         ltp_map = fetch_ltps_from_kite(
                             credentials["api_key"], credentials["access_token"], new_equity
@@ -593,6 +598,9 @@ def run(*, flush: bool = False, run_adjustments: bool = True) -> None:
                         ltp_map[int(tok)] = lp
                 if ltp_map:
                     write_ltps(r, ltp_map)
+                with header_tokens_lock:
+                    publish_tokens = set(header_tokens)
+                publish_header_ticks(r, ticks, publish_tokens)
                 tick_q.put(list(ticks))
             except Exception:
                 logger.exception("worker: Redis write failed")
@@ -810,14 +818,9 @@ def run(*, flush: bool = False, run_adjustments: bool = True) -> None:
                             )
 
                         latest = collect_stream_tokens(credentials)
-                        latest_base = sorted(set(latest.option_tokens + latest.equity_tokens))
-                        if not latest_base:
-                            logger.info(
-                                "worker: token set empty for current session — "
-                                "stopping streams until next boundary"
-                            )
-                            should_restart = True
-                            break
+                        latest_base = _with_index_tokens(
+                            latest.option_tokens + latest.equity_tokens
+                        )
                         # Merge futures the same way as startup so we don't
                         # false-trigger on 108 (with FUT) vs 106 (backend only).
                         try:
