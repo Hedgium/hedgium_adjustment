@@ -124,6 +124,14 @@ REDIS_RUNNING_KEY: str = "mystream:running"
 REDIS_PID_KEY: str = "mystream:pid"
 REDIS_STOP_KEY: str = "mystream:stop"
 
+# Pubsub channel for header/underlying ticks. The ASGI process forwards these
+# to Channels groups ``ticks.{token}``.
+REDIS_HEADER_TICKS_CHANNEL: str = "mystream:header_ticks"
+
+# Market-header indexes. Always subscribed, even when no builder legs are open.
+# Keep in sync with hedgium_webapp MarketHeader STATIC_INSTRUMENTS.
+INDEX_BENCHMARK_TOKENS: tuple[int, ...] = (256265, 265, 260105)
+
 # When false, the Greek persist thread skips bulk-upsert calls.
 # Set GREEKS_PERSIST_ENABLED=false in .env to disable without restarting.
 GREEKS_PERSIST_ENABLED: bool = _env("GREEKS_PERSIST_ENABLED", "true").lower() not in ("0", "false", "no", "off")

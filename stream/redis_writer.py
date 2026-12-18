@@ -55,6 +55,28 @@ def write_symbol_index(r, zerodha_symbol_by_token: dict[int, str]) -> None:
     pipe.execute()
 
 
+def publish_header_ticks(r, ticks: list[dict[str, Any]], tokens: set[int]) -> None:
+    """Publish index and underlying ticks for the browser header socket."""
+    if not ticks or not tokens:
+        return
+    pipe = r.pipeline()
+    published = 0
+    for t in ticks:
+        tok = t.get("instrument_token")
+        if tok is None:
+            continue
+        try:
+            tok_i = int(tok)
+        except (TypeError, ValueError):
+            continue
+        if tok_i not in tokens:
+            continue
+        pipe.publish(cfg.REDIS_HEADER_TICKS_CHANNEL, json.dumps(t, default=str))
+        published += 1
+    if published:
+        pipe.execute()
+
+
 def write_ticks_batch(r, ticks: list[dict[str, Any]]) -> None:
     if not ticks:
         return

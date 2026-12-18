@@ -23,6 +23,7 @@ from typing import Optional
 
 import config as cfg
 from client import backend_api
+from client.cached_reads import adjustment_builders
 from adjustments.greeks import compute_greeks_for_builder
 
 logger = logging.getLogger(__name__)
@@ -143,7 +144,7 @@ class AdjustmentRunner:
             return
 
         try:
-            resp = backend_api.get_adjustment_builders()
+            resp = adjustment_builders()
         except Exception as exc:
             logger.warning("AdjustmentRunner: could not fetch builders: %s", exc)
             return
