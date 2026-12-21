@@ -6,9 +6,10 @@ This module builds a secondary index keyed by every known trading-symbol
 variant so that cross-broker positions (Shoonya, KotakNeo) can be looked up
 by ``tradingsymbol``.
 
-When a live position's tradingsymbol is not in the auto-filtered store
-(subset loaded via ``mode=auto``), rows are fetched from the backend DB via
-``GET /internal/option-chains/lookup`` and merged into the store.
+When a live position's tradingsymbol is not in the store, rows are fetched
+from the backend DB via ``GET /internal/option-chains/lookup`` and merged
+into the store. Adjustment uses this path so it does not wait for the wide
+auto-mode chain download.
 
 Usage::
 
@@ -49,6 +50,20 @@ def _fetch_missing_rows_from_backend(missing_symbols: list[str]) -> list[dict]:
             len(missing_symbols),
         )
         return []
+
+
+def merge_tradingsymbols_into_store(
+    store: "OptionChainStore",
+    tradingsymbols: list[str],
+) -> int:
+    """Fetch chain rows for open-position symbols and merge them into the store."""
+    symbols = [s.strip() for s in tradingsymbols if (s or "").strip()]
+    if not symbols:
+        return 0
+    fetched = _fetch_missing_rows_from_backend(symbols)
+    if not fetched:
+        return 0
+    return store.merge_rows(fetched)
 
 
 def enrich_positions_with_option_chain(

@@ -8,8 +8,9 @@ Black-Scholes at ``r=0``:
   1. Gamma-adjusted — stored delta adjusted for futures move via stored gamma.
   2. BS fallback — fresh implied-vol → Black-Scholes when no usable stored baseline.
 
-Stored Greek data comes from the ``OptionChainStore`` which is loaded from
-``GET /internal/option-chains/`` at startup and refreshed on every session reload.
+Stored Greek data comes from ``OptionChainStore``. Adjustment looks up only
+the open-position tokens; the wide chain window is loaded separately for the
+background Greek persist job.
 """
 
 from __future__ import annotations
@@ -616,12 +617,12 @@ def compute_greeks_for_builder(
     #         for (u, exp), p in fut_by_key.items()
     #     },
     # )
-    logger.info(
-        "greeks_by_legs: builder_id=%s strategy_id=%s %s",
-        builder_id,
-        strategy_id,
-        greeks_by_legs,
-    )
+    # logger.info(
+    #     "greeks_by_legs: builder_id=%s strategy_id=%s %s",
+    #     builder_id,
+    #     strategy_id,
+    #     greeks_by_legs,
+    # )
     logger.info(
         "[net-delta] builder_id=%s strategy_id=%s legs=%s "
         "net_delta_by_underlying=%s net_gamma=%.6f cash_spot=%s near_month_fut=%s",

@@ -312,10 +312,8 @@ def run(*, flush: bool = False, run_adjustments: bool = True) -> None:
         option_tokens = sorted(set(token_set.option_tokens))
         underlying_symbols = sorted(token_set.underlying_token_by_symbol.keys())
 
-        # 3. Load option chains into memory store
-        _load_option_chains(option_chain_store, underlying_symbols)
-
-        # 3b. Resolve NFO/BFO/NCO futures for Greeks underliers and merge into WS set
+        # Wide-chain load is a background Greek-persist job. Adjustment starts
+        # from open-position lookups + Redis ticks and must not wait on it.
         try:
             refresh_nfo_futures(credentials["api_key"], credentials["access_token"], force=True)
             fut_tokens = option_chain_store.future_tokens_for_subscription(credentials)
@@ -412,14 +410,20 @@ def run(*, flush: bool = False, run_adjustments: bool = True) -> None:
         # ── Greek update thread ───────────────────────────────────────────────
         def _greek_update_thread():
             logger.info("worker: Greek update thread started (interval=%.0fs)", cfg.GREEKS_UPDATE_INTERVAL_S)
-            while not stop_threads_event.wait(cfg.GREEKS_UPDATE_INTERVAL_S):
-                # Re-fetch option chain metadata every cycle so that backend
-                # changes (e.g. switching source to MANUAL, strike updates) are
-                # picked up automatically without restarting the worker.
+            first_pass = True
+            while first_pass or not stop_threads_event.wait(cfg.GREEKS_UPDATE_INTERVAL_S):
+                first_pass = False
+                if stop_threads_event.is_set():
+                    return
+                # Reload the wide window only when its fingerprint changed.
+                # Open-position rows are merged separately via lookup.
                 try:
-                    _load_option_chains(
+                    _load_option_chains(option_chain_store, underlying_symbols)
+                    from optionchain_lookup import merge_tradingsymbols_into_store
+
+                    merge_tradingsymbols_into_store(
                         option_chain_store,
-                        include_tradingsymbols=positions_manager.get_tradingsymbols() or None,
+                        positions_manager.get_tradingsymbols(),
                     )
                     _ensure_futures_subscribed()
                 except Exception:
@@ -510,21 +514,13 @@ def run(*, flush: bool = False, run_adjustments: bool = True) -> None:
                         continue
 
                     logger.info(
-                        "worker: live positions changed → %s new tokens; "
-                        "reloading option chains and subscribing",
+                        "worker: live positions changed → %s new tokens; subscribing",
                         len(add_tokens),
                     )
-
-                    # Reload option chains immediately so new position tokens
-                    # get Greek baselines before the next adjustment cycle.
                     try:
-                        _load_option_chains(
-                            option_chain_store,
-                            include_tradingsymbols=positions_manager.get_tradingsymbols() or None,
-                        )
                         _ensure_futures_subscribed()
                     except Exception:
-                        logger.exception("worker: option chain reload after new positions failed")
+                        logger.exception("worker: futures subscribe after new positions failed")
 
                     # Distribute new tokens across streams
                     total_per_stream = cfg.MAX_INSTRUMENTS_PER_WS
@@ -646,8 +642,8 @@ def run(*, flush: bool = False, run_adjustments: bool = True) -> None:
             "worker": "hedgium_stream_worker",
         })
 
-        # Adjustments can gamma-adjust yesterday's AUTO rows while the live
-        # bootstrap is still computing. The runner must be alive during that pass.
+        # 6b. Wide-chain Greek persist stays on its own thread. Adjustment
+        # computes open-position delta from Redis ticks and does not wait.
         adj_runner: AdjustmentRunner | None = None
 
         def _ensure_adjustment_runner() -> None:
@@ -663,36 +659,7 @@ def run(*, flush: bool = False, run_adjustments: bool = True) -> None:
             )
             adj_runner.start()
 
-        if option_chain_store.has_db_baseline():
-            logger.info(
-                "worker: adjustments using previous-session Greek baseline "
-                "until live update finishes"
-            )
-            _ensure_adjustment_runner()
-
-        # 6b. Bootstrap Greeks from live ticks before adjustments run
-        if option_chain_store.size():
-            try:
-                boot_updated = option_chain_store.update_greeks(r, credentials)
-                logger.info(
-                    "worker: Greek bootstrap — updated=%s/%s",
-                    boot_updated, option_chain_store.size(),
-                )
-            except Exception:
-                logger.exception("worker: Greek bootstrap failed")
-        if option_chain_store.has_fresh_greeks():
-            _first_greeks_ready.set()
-            logger.info("worker: Greek bootstrap ready — adjustments may run")
-        elif option_chain_store.has_db_baseline():
-            logger.info(
-                "worker: Greek bootstrap incomplete — adjustments continue on "
-                "previous-session baseline"
-            )
-        else:
-            logger.warning(
-                "worker: Greek bootstrap incomplete — adjustments blocked until "
-                "first successful Greek update"
-            )
+        _ensure_adjustment_runner()
 
         # 7. Start worker threads
         thread_greek_update = threading.Thread(
@@ -712,9 +679,6 @@ def run(*, flush: bool = False, run_adjustments: bool = True) -> None:
         thread_greek_persist.start()
         thread_positions.start()
         tick_thread.start()
-
-        # 8. Adjustment runner (already started when a DB baseline was present)
-        _ensure_adjustment_runner()
 
         logger.info(
             "worker running: %s WS connections, %s tokens, "

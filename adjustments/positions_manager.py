@@ -170,16 +170,18 @@ class LivePositionsManager:
         if not all_positions:
             return []
 
-        # Enrich with OptionChain metadata (underlying_symbol, strike, expiry, …)
-        if self._option_chain_store is not None:
-            from optionchain_lookup import enrich_positions_with_option_chain
-            return enrich_positions_with_option_chain(all_positions, self._option_chain_store)
+        # Enrich from the in-memory store when present, otherwise look up only
+        # the open-position tradingsymbols. Adjustment delta does not need the
+        # wide auto-mode chain window.
+        from optionchain_lookup import enrich_positions_with_option_chain
 
-        # If no store yet (e.g. called before first load), fall back to aggregated
-        logger.warning(
-            "LivePositionsManager: no option_chain_store — falling back to aggregated endpoint"
-        )
-        return self._fetch_aggregated()
+        store = self._option_chain_store
+        if store is None:
+            from adjustments.option_chain_store import OptionChainStore
+
+            store = OptionChainStore()
+            self._option_chain_store = store
+        return enrich_positions_with_option_chain(all_positions, store)
 
     def _fetch_aggregated(self) -> list[dict]:
         """Fallback: use the aggregated backend endpoint (legacy path)."""
