@@ -22,17 +22,25 @@ NFO_BFO_SESSION_END = dt_time(15, 40)
 MCX_SESSION_START = dt_time(9, 0)
 MCX_SESSION_END = dt_time(23, 50)
 MCX_EVENING_SESSION_START = dt_time(17, 30)
+STREAM_PREOPEN_LEAD = timedelta(minutes=5)
 
 ALL_DERIVATIVE_EXCHANGES = frozenset({"NFO", "BFO", "MCX", "NCO"})
 MCX_ONLY_EXCHANGES = frozenset({"MCX"})
 COMMODITY_SESSION_EXCHANGES = frozenset({"MCX", "NCO"})
 EQUITY_SESSION_EXCHANGES = frozenset({"NFO", "BFO"})
 
+def _clock_minus_lead(start: dt_time) -> dt_time:
+    return (datetime.combine(datetime.min.date(), start) - STREAM_PREOPEN_LEAD).time()
+
+
 _SESSION_BOUNDARY_TIMES: tuple[dt_time, ...] = (
     dt_time(0, 0),
+    _clock_minus_lead(MCX_SESSION_START),
     MCX_SESSION_START,
+    _clock_minus_lead(NFO_BFO_SESSION_START),
     NFO_BFO_SESSION_START,
     dt_time(15, 41),
+    _clock_minus_lead(MCX_EVENING_SESSION_START),
     MCX_EVENING_SESSION_START,
     dt_time(23, 51),
 )
@@ -65,6 +73,28 @@ def _local_derivative_exchanges_open(now: datetime | None = None) -> frozenset[s
     return frozenset()
 
 
+def _local_derivative_exchanges_for_stream(now: datetime | None = None) -> frozenset[str]:
+    """Local stream window: open venues plus those opening within the 5-minute lead."""
+    now = now or datetime.now(IST)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=IST)
+    else:
+        now = now.astimezone(IST)
+    result = set(_local_derivative_exchanges_open(now))
+    if now.weekday() >= 5:
+        return frozenset(result)
+
+    def _opens_within_lead(start: dt_time) -> bool:
+        open_at = datetime.combine(now.date(), start, tzinfo=IST)
+        return now < open_at and (open_at - now) <= STREAM_PREOPEN_LEAD
+
+    if _opens_within_lead(NFO_BFO_SESSION_START):
+        result.update(EQUITY_SESSION_EXCHANGES)
+    if _opens_within_lead(MCX_SESSION_START):
+        result.update(COMMODITY_SESSION_EXCHANGES)
+    return frozenset(result)
+
+
 def _local_next_session_boundary(now: datetime | None = None) -> datetime:
     now = now or datetime.now(IST)
     if now.tzinfo is None:
@@ -72,14 +102,18 @@ def _local_next_session_boundary(now: datetime | None = None) -> datetime:
     else:
         now = now.astimezone(IST)
 
-    current = _local_derivative_exchanges_open(now)
+    current_open = _local_derivative_exchanges_open(now)
+    current_stream = _local_derivative_exchanges_for_stream(now)
     for day_offset in range(0, 8):
         day = now.date() + timedelta(days=day_offset)
         for bt in _SESSION_BOUNDARY_TIMES:
             dt = datetime.combine(day, bt, tzinfo=IST)
             if dt <= now:
                 continue
-            if _local_derivative_exchanges_open(dt) != current:
+            if (
+                _local_derivative_exchanges_open(dt) != current_open
+                or _local_derivative_exchanges_for_stream(dt) != current_stream
+            ):
                 return dt
     return now + timedelta(hours=6)
 

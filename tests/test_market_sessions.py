@@ -55,12 +55,20 @@ class TestLocalDerivativeExchangesOpen:
 
 
 class TestLocalNextBoundary:
-    def test_before_0900(self):
+    def test_before_mcx_preopen(self):
         b = _local_next_session_boundary(_ist(8, 30))
+        assert (b.hour, b.minute) == (8, 55)
+
+    def test_during_mcx_preopen(self):
+        b = _local_next_session_boundary(_ist(8, 56))
         assert (b.hour, b.minute) == (9, 0)
 
     def test_during_mcx_only(self):
         b = _local_next_session_boundary(_ist(9, 5))
+        assert (b.hour, b.minute) == (9, 10)
+
+    def test_during_nfo_preopen(self):
+        b = _local_next_session_boundary(_ist(9, 12))
         assert (b.hour, b.minute) == (9, 15)
 
     def test_at_nfo_close(self):

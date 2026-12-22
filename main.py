@@ -740,9 +740,9 @@ def run(*, flush: bool = False, run_adjustments: bool = True) -> None:
                     should_restart = True
                     break
 
-                # Session boundaries (9:00 / 9:15 / 15:41 / …). Reload tokens
-                # only when the newly open venues were not already subscribed
-                # during the pre-open window.
+                # Session / preload boundaries (8:55 / 9:00 / 9:10 / 9:15 / …).
+                # Reload tokens only when the stream window grew beyond what
+                # is already subscribed.
                 now_ist = datetime.now(IST)
                 if next_boundary is not None and now_ist >= next_boundary:
                     logger.info(
