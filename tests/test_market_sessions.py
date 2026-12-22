@@ -16,6 +16,7 @@ from market_sessions import (
     position_in_derivative_session,
     seconds_until_next_boundary,
     set_cached_session,
+    warmed_for_open_session,
 )
 
 
@@ -113,3 +114,23 @@ class TestPositionFilter:
         assert position_in_derivative_session({"exchange": "MCX"}, open_ex)
         assert not position_in_derivative_session({"exchange": "NFO"}, open_ex)
         assert not position_in_derivative_session({"exchange": "NFO"}, frozenset())
+
+
+class TestWarmedForOpenSession:
+    def test_nfo_open_after_preopen_is_warmed(self):
+        assert warmed_for_open_session(
+            ["NFO", "BFO", "MCX", "NCO"],
+            ["NFO", "BFO", "MCX", "NCO"],
+        )
+
+    def test_mcx_open_without_preopen_is_not_warmed(self):
+        assert not warmed_for_open_session(["MCX", "NCO"], [])
+
+    def test_nfo_preopen_growth_is_not_warmed_from_mcx_only(self):
+        assert not warmed_for_open_session(
+            ["NFO", "BFO", "MCX", "NCO"],
+            ["MCX", "NCO"],
+        )
+
+    def test_closed_session_is_not_warmed(self):
+        assert not warmed_for_open_session([], ["MCX", "NCO"])

@@ -41,6 +41,7 @@ logger = logging.getLogger(__name__)
 
 # Cache of backend session snapshot.
 _cached_open: frozenset[str] | None = None
+_cached_stream: frozenset[str] | None = None
 _cached_boundary: datetime | None = None
 _cached_at_mono: float = 0.0
 _CACHE_TTL_S = 30.0
@@ -87,12 +88,15 @@ def set_cached_session(
     open_exchanges: frozenset[str] | list[str] | None,
     *,
     next_boundary_at: datetime | str | None = None,
+    stream_exchanges: frozenset[str] | list[str] | None = None,
 ) -> None:
     """Update the in-process session cache (called after stream/config or /session)."""
-    global _cached_open, _cached_boundary, _cached_at_mono
+    global _cached_open, _cached_stream, _cached_boundary, _cached_at_mono
     if open_exchanges is None:
         return
     _cached_open = frozenset(str(x).strip().upper() for x in open_exchanges if x)
+    if stream_exchanges is not None:
+        _cached_stream = frozenset(str(x).strip().upper() for x in stream_exchanges if x)
     _cached_at_mono = time.monotonic()
     if next_boundary_at is None:
         return
@@ -120,9 +124,19 @@ def refresh_session_from_backend() -> frozenset[str]:
     set_cached_session(
         open_exchanges,
         next_boundary_at=data.get("next_boundary_at"),
+        stream_exchanges=data.get("stream_derivative_exchanges"),
     )
     assert _cached_open is not None
     return _cached_open
+
+
+def cached_stream_exchanges() -> frozenset[str]:
+    """Last stream window from ``/internal/stream/session``, or the live open set."""
+    if _cached_stream is not None:
+        return _cached_stream
+    if _cached_open is not None:
+        return _cached_open
+    return frozenset()
 
 
 def derivative_exchanges_open(now: datetime | None = None) -> frozenset[str]:
@@ -189,6 +203,18 @@ def seconds_until_next_boundary(
     if delay < min_sleep_s:
         return min_sleep_s
     return min(delay, max_sleep_s)
+
+
+def warmed_for_open_session(
+    open_exchanges: frozenset[str] | set[str] | list[str] | None,
+    stream_exchanges: frozenset[str] | set[str] | list[str] | None,
+) -> bool:
+    """True when every currently open venue was already in the last stream window."""
+    open_set = frozenset(str(x).strip().upper() for x in (open_exchanges or []) if x)
+    if not open_set:
+        return False
+    warmed = frozenset(str(x).strip().upper() for x in (stream_exchanges or []) if x)
+    return open_set <= warmed
 
 
 def position_in_derivative_session(pos: dict, active_exchanges: frozenset[str]) -> bool:

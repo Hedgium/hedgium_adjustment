@@ -21,6 +21,7 @@ class StreamTokenSet:
     zerodha_symbol_by_token: dict[int, str]
     ltp_by_underlying_token: dict[int, float]
     underlying_token_by_symbol: dict[str, int]
+    stream_exchanges: frozenset[str] = frozenset()
 
 
 def fetch_ltps_from_kite(
@@ -250,6 +251,17 @@ def collect_stream_tokens(credentials: dict) -> StreamTokenSet:
     set_cached_session(
         data.get("active_derivative_exchanges") or [],
         next_boundary_at=data.get("next_boundary_at"),
+        stream_exchanges=data.get("stream_derivative_exchanges"),
+    )
+
+    stream_exchanges = frozenset(
+        str(x).strip().upper()
+        for x in (
+            data.get("stream_derivative_exchanges")
+            or data.get("active_derivative_exchanges")
+            or []
+        )
+        if x
     )
 
     option_chains = data.get("option_chains") or []
@@ -287,6 +299,7 @@ def collect_stream_tokens(credentials: dict) -> StreamTokenSet:
             zerodha_symbol_by_token={},
             ltp_by_underlying_token={},
             underlying_token_by_symbol={},
+            stream_exchanges=stream_exchanges,
         )
 
     if not equity_tokens:
@@ -318,4 +331,5 @@ def collect_stream_tokens(credentials: dict) -> StreamTokenSet:
         zerodha_symbol_by_token=zerodha_symbol_by_token,
         ltp_by_underlying_token=ltp_by_underlying_token,
         underlying_token_by_symbol=underlying_token_by_symbol,
+        stream_exchanges=stream_exchanges,
     )
