@@ -141,6 +141,7 @@ def get_stream_session() -> dict:
 
         {
           "active_derivative_exchanges": [...],
+          "stream_derivative_exchanges": [...],
           "natural_derivative_exchanges": [...],
           "nse_session_on": bool,
           "mcx_session_on": "none"|"regular"|"evening_only",

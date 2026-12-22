@@ -311,6 +311,7 @@ def run(*, flush: bool = False, run_adjustments: bool = True) -> None:
 
         option_tokens = sorted(set(token_set.option_tokens))
         underlying_symbols = sorted(token_set.underlying_token_by_symbol.keys())
+        last_stream_exchanges = token_set.stream_exchanges
 
         # Wide-chain load is a background Greek-persist job. Adjustment starts
         # from open-position lookups + Redis ticks and must not wait on it.
@@ -698,7 +699,13 @@ def run(*, flush: bool = False, run_adjustments: bool = True) -> None:
         # Start the clock now so the first reload check waits a full interval
         # (monotonic()-0 would always fire immediately after each restart).
         last_reload_t = time.monotonic()
-        from market_sessions import IST, next_session_boundary, refresh_session_from_backend
+        from market_sessions import (
+            IST,
+            cached_stream_exchanges,
+            next_session_boundary,
+            refresh_session_from_backend,
+            warmed_for_open_session,
+        )
 
         try:
             next_boundary = next_session_boundary()
@@ -733,15 +740,42 @@ def run(*, flush: bool = False, run_adjustments: bool = True) -> None:
                     should_restart = True
                     break
 
-                # Force token reload at session boundaries (9:00 / 9:15 / 15:41 / …).
+                # Session / preload boundaries (8:55 / 9:00 / 9:10 / 9:15 / …).
+                # Reload tokens only when the stream window grew beyond what
+                # is already subscribed.
                 now_ist = datetime.now(IST)
                 if next_boundary is not None and now_ist >= next_boundary:
                     logger.info(
-                        "worker: session boundary reached (%s) — reloading tokens",
+                        "worker: session boundary reached (%s)",
                         next_boundary.isoformat(),
                     )
-                    should_restart = True
-                    break
+                    try:
+                        open_now = refresh_session_from_backend()
+                        next_boundary = next_session_boundary()
+                    except Exception:
+                        logger.exception(
+                            "worker: session refresh at boundary failed — reloading tokens"
+                        )
+                        should_restart = True
+                        break
+                    stream_now = cached_stream_exchanges() or open_now
+                    if warmed_for_open_session(stream_now, last_stream_exchanges):
+                        logger.info(
+                            "worker: stream window already subscribed %s — "
+                            "keeping WebSocket (open=%s)",
+                            sorted(stream_now),
+                            sorted(open_now),
+                        )
+                    else:
+                        logger.info(
+                            "worker: session boundary requires token reload "
+                            "(open=%s stream=%s warmed=%s)",
+                            sorted(open_now),
+                            sorted(stream_now),
+                            sorted(last_stream_exchanges),
+                        )
+                        should_restart = True
+                        break
 
                 now_m = time.monotonic()
                 if now_m - last_reload_t >= cfg.RELOAD_CHECK_INTERVAL_S:
@@ -782,6 +816,7 @@ def run(*, flush: bool = False, run_adjustments: bool = True) -> None:
                             )
 
                         latest = collect_stream_tokens(credentials)
+                        last_stream_exchanges = latest.stream_exchanges
                         latest_base = _with_index_tokens(
                             latest.option_tokens + latest.equity_tokens
                         )

@@ -22,17 +22,25 @@ NFO_BFO_SESSION_END = dt_time(15, 40)
 MCX_SESSION_START = dt_time(9, 0)
 MCX_SESSION_END = dt_time(23, 50)
 MCX_EVENING_SESSION_START = dt_time(17, 30)
+STREAM_PREOPEN_LEAD = timedelta(minutes=5)
 
 ALL_DERIVATIVE_EXCHANGES = frozenset({"NFO", "BFO", "MCX", "NCO"})
 MCX_ONLY_EXCHANGES = frozenset({"MCX"})
 COMMODITY_SESSION_EXCHANGES = frozenset({"MCX", "NCO"})
 EQUITY_SESSION_EXCHANGES = frozenset({"NFO", "BFO"})
 
+def _clock_minus_lead(start: dt_time) -> dt_time:
+    return (datetime.combine(datetime.min.date(), start) - STREAM_PREOPEN_LEAD).time()
+
+
 _SESSION_BOUNDARY_TIMES: tuple[dt_time, ...] = (
     dt_time(0, 0),
+    _clock_minus_lead(MCX_SESSION_START),
     MCX_SESSION_START,
+    _clock_minus_lead(NFO_BFO_SESSION_START),
     NFO_BFO_SESSION_START,
     dt_time(15, 41),
+    _clock_minus_lead(MCX_EVENING_SESSION_START),
     MCX_EVENING_SESSION_START,
     dt_time(23, 51),
 )
@@ -41,6 +49,7 @@ logger = logging.getLogger(__name__)
 
 # Cache of backend session snapshot.
 _cached_open: frozenset[str] | None = None
+_cached_stream: frozenset[str] | None = None
 _cached_boundary: datetime | None = None
 _cached_at_mono: float = 0.0
 _CACHE_TTL_S = 30.0
@@ -64,6 +73,28 @@ def _local_derivative_exchanges_open(now: datetime | None = None) -> frozenset[s
     return frozenset()
 
 
+def _local_derivative_exchanges_for_stream(now: datetime | None = None) -> frozenset[str]:
+    """Local stream window: open venues plus those opening within the 5-minute lead."""
+    now = now or datetime.now(IST)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=IST)
+    else:
+        now = now.astimezone(IST)
+    result = set(_local_derivative_exchanges_open(now))
+    if now.weekday() >= 5:
+        return frozenset(result)
+
+    def _opens_within_lead(start: dt_time) -> bool:
+        open_at = datetime.combine(now.date(), start, tzinfo=IST)
+        return now < open_at and (open_at - now) <= STREAM_PREOPEN_LEAD
+
+    if _opens_within_lead(NFO_BFO_SESSION_START):
+        result.update(EQUITY_SESSION_EXCHANGES)
+    if _opens_within_lead(MCX_SESSION_START):
+        result.update(COMMODITY_SESSION_EXCHANGES)
+    return frozenset(result)
+
+
 def _local_next_session_boundary(now: datetime | None = None) -> datetime:
     now = now or datetime.now(IST)
     if now.tzinfo is None:
@@ -71,14 +102,18 @@ def _local_next_session_boundary(now: datetime | None = None) -> datetime:
     else:
         now = now.astimezone(IST)
 
-    current = _local_derivative_exchanges_open(now)
+    current_open = _local_derivative_exchanges_open(now)
+    current_stream = _local_derivative_exchanges_for_stream(now)
     for day_offset in range(0, 8):
         day = now.date() + timedelta(days=day_offset)
         for bt in _SESSION_BOUNDARY_TIMES:
             dt = datetime.combine(day, bt, tzinfo=IST)
             if dt <= now:
                 continue
-            if _local_derivative_exchanges_open(dt) != current:
+            if (
+                _local_derivative_exchanges_open(dt) != current_open
+                or _local_derivative_exchanges_for_stream(dt) != current_stream
+            ):
                 return dt
     return now + timedelta(hours=6)
 
@@ -87,12 +122,15 @@ def set_cached_session(
     open_exchanges: frozenset[str] | list[str] | None,
     *,
     next_boundary_at: datetime | str | None = None,
+    stream_exchanges: frozenset[str] | list[str] | None = None,
 ) -> None:
     """Update the in-process session cache (called after stream/config or /session)."""
-    global _cached_open, _cached_boundary, _cached_at_mono
+    global _cached_open, _cached_stream, _cached_boundary, _cached_at_mono
     if open_exchanges is None:
         return
     _cached_open = frozenset(str(x).strip().upper() for x in open_exchanges if x)
+    if stream_exchanges is not None:
+        _cached_stream = frozenset(str(x).strip().upper() for x in stream_exchanges if x)
     _cached_at_mono = time.monotonic()
     if next_boundary_at is None:
         return
@@ -120,9 +158,19 @@ def refresh_session_from_backend() -> frozenset[str]:
     set_cached_session(
         open_exchanges,
         next_boundary_at=data.get("next_boundary_at"),
+        stream_exchanges=data.get("stream_derivative_exchanges"),
     )
     assert _cached_open is not None
     return _cached_open
+
+
+def cached_stream_exchanges() -> frozenset[str]:
+    """Last stream window from ``/internal/stream/session``, or the live open set."""
+    if _cached_stream is not None:
+        return _cached_stream
+    if _cached_open is not None:
+        return _cached_open
+    return frozenset()
 
 
 def derivative_exchanges_open(now: datetime | None = None) -> frozenset[str]:
@@ -189,6 +237,18 @@ def seconds_until_next_boundary(
     if delay < min_sleep_s:
         return min_sleep_s
     return min(delay, max_sleep_s)
+
+
+def warmed_for_open_session(
+    open_exchanges: frozenset[str] | set[str] | list[str] | None,
+    stream_exchanges: frozenset[str] | set[str] | list[str] | None,
+) -> bool:
+    """True when every currently open venue was already in the last stream window."""
+    open_set = frozenset(str(x).strip().upper() for x in (open_exchanges or []) if x)
+    if not open_set:
+        return False
+    warmed = frozenset(str(x).strip().upper() for x in (stream_exchanges or []) if x)
+    return open_set <= warmed
 
 
 def position_in_derivative_session(pos: dict, active_exchanges: frozenset[str]) -> bool:
